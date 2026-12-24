@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main, develop]
 
+env:
+  NODE_OPTIONS: "--dns-result-order=ipv4first"
+
 jobs:
   build-test-sast:
     name: CI (Checkout -> Build -> Test -> SonarQube -> Artifact)
