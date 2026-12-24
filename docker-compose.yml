@@ -1,0 +1,105 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-nutech_staging}
+      POSTGRES_USER: ${POSTGRES_USER:-nutech}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks:
+      - nutech-net
+    labels:
+      co.elastic.logs/enabled: "true"
+      service.type: "database"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nutech} -d ${POSTGRES_DB:-nutech_staging}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  app:
+    image: nutech-app:${APP_VERSION:-1.0.0}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+    restart: unless-stopped
+    environment:
+      APP_ENV: ${APP_ENV:-staging}
+      APP_VERSION: ${APP_VERSION:-1.0.0}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-nutech}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-nutech_staging}
+      LOG_LEVEL: INFO
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - nutech-net
+    labels:
+      co.elastic.logs/enabled: "true"
+      service.type: "app"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8081}:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      app:
+        condition: service_healthy
+    networks:
+      - nutech-net
+    labels:
+      co.elastic.logs/enabled: "true"
+      service.type: "nginx"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8088/nginx_status || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    networks:
+      - nutech-net
+    labels:
+      co.elastic.logs/enabled: "true"
+      service.type: "monitoring"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:9090/-/healthy || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+networks:
+  nutech-net:
+    name: nutech-net
+    external: true
+
+volumes:
+  pg_data:
+    name: nutech_pg_data
+  prometheus_data:
+    name: nutech_prometheus_data
