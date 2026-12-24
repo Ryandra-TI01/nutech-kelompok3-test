@@ -7,7 +7,7 @@ on:
     branches: [main, develop]
 
 env:
-  NODE_OPTIONS: "--dns-result-order=ipv4first"
+  NODE_OPTIONS: "--dns-result-order=ipv4first --no-network-family-autoselection"
 
 jobs:
   build-test-sast:
