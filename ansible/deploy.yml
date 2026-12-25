@@ -6,7 +6,7 @@
     - group_vars/vault.yml
 
   vars:
-    state_dir: "{{ project_root }}/.deploy/{{ deploy_env }}"
+    state_dir: "{{ lookup('env', 'HOME') }}/.nutech-deploy/{{ deploy_env }}"
     env_file: "{{ state_dir }}/.env"
     prev_version_file: "{{ state_dir }}/previous_version"
     curr_version_file: "{{ state_dir }}/current_version"
