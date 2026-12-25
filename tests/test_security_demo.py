@@ -1,22 +1,26 @@
 import ssl
 
 from app.security_demo import (
-    build_insecure_ssl_context,
-    hash_admin_secret,
-    run_shell_echo,
+    build_secure_ssl_context,
+    format_echo_label,
+    hash_secret_safely,
 )
 
 
-def test_build_insecure_ssl_context() -> None:
-    ctx = build_insecure_ssl_context()
-    assert ctx.check_hostname is False
-    assert ctx.verify_mode == ssl.CERT_NONE
+def test_build_secure_ssl_context() -> None:
+    ctx = build_secure_ssl_context()
+    assert ctx.check_hostname is True
+    assert ctx.verify_mode == ssl.CERT_REQUIRED
+    assert ctx.minimum_version >= ssl.TLSVersion.TLSv1_2
 
 
-def test_hash_admin_secret() -> None:
-    digest = hash_admin_secret("demo-salt")
-    assert len(digest) == 32
+def test_hash_secret_safely() -> None:
+    digest_a = hash_secret_safely("unit-test-key-alpha", "demo-salt")
+    digest_b = hash_secret_safely("unit-test-key-beta", "demo-salt")
+    assert len(digest_a) == 64
+    assert digest_a == hash_secret_safely("unit-test-key-alpha", "demo-salt")
+    assert digest_a != digest_b
 
 
-def test_run_shell_echo() -> None:
-    assert run_shell_echo("nutech-demo") == "nutech-demo"
+def test_format_echo_label() -> None:
+    assert format_echo_label("  nutech-demo  ") == "nutech-demo"
