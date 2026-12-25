@@ -73,7 +73,7 @@ services:
     image: prom/prometheus:v2.54.1
     restart: unless-stopped
     ports:
-      - "9090:9090"
+      - "${PROMETHEUS_PORT:-9090}:9090"
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.path=/prometheus"
@@ -100,6 +100,4 @@ networks:
 
 volumes:
   pg_data:
-    name: nutech_pg_data
   prometheus_data:
-    name: nutech_prometheus_data

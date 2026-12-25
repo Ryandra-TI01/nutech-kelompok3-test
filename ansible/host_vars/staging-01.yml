@@ -1,0 +1,3 @@
+app_port: 8081
+deploy_env: "staging"
+host_role: "staging-server"
