@@ -1,0 +1,112 @@
+name: CI Pipeline - Build, Test, SAST
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [main, develop]
+
+env:
+  NODE_OPTIONS: "--dns-result-order=ipv4first --no-network-family-autoselection"
+
+jobs:
+  build-test-sast:
+    name: CI (Checkout -> Build -> Test -> SonarQube -> Artifact)
+    runs-on: self-hosted
+
+    steps:
+      # Stage 1: Checkout
+      - name: "Stage 1: Checkout"
+        id: checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: "Stage 1 Failure Handler"
+        if: failure() && steps.checkout.outcome == 'failure'
+        run: echo "::error::Stage 1 (Checkout) gagal!"
+
+      # Stage 2: Build & Lint (pakai .venv lokal di self-hosted runner)
+      - name: "Stage 2: Build & Lint"
+        id: build
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -r requirements-dev.txt
+          .venv/bin/python -m compileall -q app
+          .venv/bin/ruff check app tests
+
+      - name: "Stage 2 Failure Handler"
+        if: failure() && steps.build.outcome == 'failure'
+        run: echo "::error::Stage 2 (Build/Lint) gagal! Periksa dependency atau error ruff."
+
+      # Stage 3: Unit Test (gagal otomatis jika coverage < 70%)
+      - name: "Stage 3: Unit Test & Coverage (>=70%)"
+        id: test
+        run: |
+          .venv/bin/pytest --cov=app --cov-report=xml:coverage.xml --cov-fail-under=70
+
+      - name: "Stage 3 Failure Handler"
+        if: failure() && steps.test.outcome == 'failure'
+        run: echo "::error::Stage 3 (Unit Test) gagal atau coverage < 70%!"
+
+      # Stage 4: SAST via SonarQube Lokal (gagal otomatis jika Quality Gate tidak lulus)
+      - name: "Stage 4: SAST via SonarQube"
+        id: sonar
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+        run: |
+          docker run --rm --network host \
+            -e SONAR_HOST_URL="$SONAR_HOST_URL" \
+            -e SONAR_TOKEN="$SONAR_TOKEN" \
+            -e SONAR_USER_HOME=/tmp/.sonar \
+            -v "${{ github.workspace }}:/usr/src" \
+            sonarsource/sonar-scanner-cli \
+            -Dsonar.working.directory=/tmp/.scannerwork
+
+      - name: "Stage 4 Failure Handler"
+        if: failure() && steps.sonar.outcome == 'failure'
+        run: echo "::error::Stage 4 (SonarQube Quality Gate) GAGAL! Perbaiki temuan BLOCKER/CRITICAL/coverage/duplikasi."
+
+      # Stage 5: Archive Artifact
+      - name: "Stage 5: Build & Archive Artifact"
+        id: archive
+        run: |
+          mkdir -p dist
+          tar -czf dist/nutech-app-${{ github.sha }}.tar.gz app requirements.txt
+          cp coverage.xml dist/coverage.xml
+
+      - name: "Stage 5: Upload Artifact"
+        uses: actions/upload-artifact@v4
+        with:
+          name: nutech-build-artifact
+          path: dist/
+          retention-days: 7
+
+      - name: "Stage 5 Failure Handler"
+        if: failure() && steps.archive.outcome == 'failure'
+        run: echo "::error::Stage 5 (Archive Artifact) gagal!"
+
+      # Notifikasi Hasil Build ke Slack
+      - name: "Notify Slack (Success)"
+        if: success()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          if [ -n "$SLACK_WEBHOOK_URL" ]; then
+            curl -s -X POST -H 'Content-type: application/json' \
+              --data "{\"text\":\"✅ *CI BERHASIL* | Repo: \`${{ github.repository }}\` | Branch: \`${{ github.ref_name }}\` | Commit: \`${{ github.sha }}\` | <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Lihat Log>\"}" \
+              "$SLACK_WEBHOOK_URL"
+          fi
+
+      - name: "Notify Slack (Failure)"
+        if: failure()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          if [ -n "$SLACK_WEBHOOK_URL" ]; then
+            curl -s -X POST -H 'Content-type: application/json' \
+              --data "{\"text\":\"❌ *CI GAGAL* | Repo: \`${{ github.repository }}\` | Branch: \`${{ github.ref_name }}\` | Commit: \`${{ github.sha }}\` | <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Lihat Log>\"}" \
+              "$SLACK_WEBHOOK_URL"
+          fi

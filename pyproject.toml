@@ -5,6 +5,7 @@ addopts = "--cov=app --cov-report=term-missing --cov-report=xml:coverage.xml --c
 [tool.coverage.run]
 source = ["app"]
 omit = ["tests/*"]
+relative_files = true
 
 [tool.ruff]
 line-length = 100

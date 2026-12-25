@@ -1,0 +1,77 @@
+---
+- name: Deploy NuTech Digital stack gracefully (idempotent)
+  hosts: all
+  become: false
+  vars_files:
+    - group_vars/vault.yml
+
+  vars:
+    state_dir: "{{ lookup('env', 'HOME') }}/.nutech-deploy/{{ deploy_env }}"
+    env_file: "{{ state_dir }}/.env"
+    prev_version_file: "{{ state_dir }}/previous_version"
+    curr_version_file: "{{ state_dir }}/current_version"
+    force_build: false
+
+  tasks:
+    - name: Ensure deployment state directory exists
+      ansible.builtin.file:
+        path: "{{ state_dir }}"
+        state: directory
+        mode: "0750"
+
+    - name: Record current deployed version as previous version (for rollback)
+      ansible.builtin.shell: |
+        if [ -f "{{ curr_version_file }}" ]; then
+          CURR=$(cat "{{ curr_version_file }}")
+          if [ "$CURR" != "{{ app_version }}" ]; then
+            printf '%s\n' "$CURR" > "{{ prev_version_file }}"
+          fi
+        fi
+      changed_when: false
+
+    - name: Render environment file from Ansible template (secrets from Vault)
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/templates/env.j2"
+        dest: "{{ env_file }}"
+        mode: "0600"
+      no_log: true
+
+    - name: Check whether Docker image for target version already exists
+      ansible.builtin.command: "docker image inspect nutech-app:{{ app_version }}"
+      register: image_inspect
+      changed_when: false
+      failed_when: false
+
+    - name: Build application image for target version
+      ansible.builtin.command: >
+        docker build --target production -t nutech-app:{{ app_version }} {{ project_root }}
+      when: image_inspect.rc != 0 or (force_build | bool)
+      register: build_out
+      changed_when: true
+
+    - name: Gracefully restart/update compose stack for {{ deploy_env }}
+      ansible.builtin.command: >
+        docker compose -p {{ compose_project_name }}
+        --env-file {{ env_file }}
+        -f {{ project_root }}/docker-compose.yml
+        up -d --remove-orphans
+      register: compose_up
+      changed_when: >-
+        'Started' in compose_up.stderr or
+        'Recreated' in compose_up.stderr or
+        'Created' in compose_up.stderr
+
+    - name: Wait until app container reports healthy
+      ansible.builtin.uri:
+        url: "http://localhost:{{ app_port }}/health"
+        status_code: 200
+      register: health_result
+      retries: 6
+      delay: 10
+      until: health_result.status == 200
+
+    - name: Save active version metadata
+      ansible.builtin.copy:
+        content: "{{ app_version }}\n"
+        dest: "{{ curr_version_file }}"
+        mode: "0644"

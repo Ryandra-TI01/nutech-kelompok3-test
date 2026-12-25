@@ -1,0 +1,6 @@
+deploy_env: "staging"
+app_port: 8081
+prometheus_port: 9091
+app_version: "1.0.0"
+db_name: "nutech_staging"
+compose_project_name: "nutech-staging"
