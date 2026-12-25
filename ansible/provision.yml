@@ -23,7 +23,7 @@
 
     - name: Ensure deployment state directory exists
       ansible.builtin.file:
-        path: "{{ project_root }}/.deploy/{{ deploy_env }}"
+        path: "{{ lookup('env', 'HOME') }}/.nutech-deploy/{{ deploy_env }}"
         state: directory
         mode: "0750"
 

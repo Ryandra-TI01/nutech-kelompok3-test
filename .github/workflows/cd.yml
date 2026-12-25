@@ -1,0 +1,201 @@
+name: CD Pipeline - Staging, Production Gate & Auto-Rollback
+
+on:
+  push:
+    branches: [develop, main]
+  workflow_dispatch:
+    inputs:
+      simulate_prod_failure:
+        description: "Simulasikan kegagalan health check production untuk menguji Auto-Rollback"
+        type: boolean
+        required: false
+        default: false
+
+env:
+  NODE_OPTIONS: "--dns-result-order=ipv4first --no-network-family-autoselection"
+
+jobs:
+  # Stage 1 & 2: Deploy Staging via Ansible + Health Check (3x retry, 30s interval)
+  deploy-staging:
+    name: "Stage 1-2: Deploy Staging & Health Check"
+    runs-on: self-hosted
+
+    steps:
+      - name: "Checkout"
+        uses: actions/checkout@v4
+
+      - name: "Stage 1: Provision & Deploy Staging via Ansible"
+        env:
+          VAULT_PASS: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          printf '%s\n' "$VAULT_PASS" > .vault_pass
+          chmod 600 .vault_pass
+          trap "rm -f .vault_pass" EXIT
+          ansible-playbook ansible/provision.yml -i ansible/inventory/staging --vault-password-file .vault_pass
+          ansible-playbook ansible/deploy.yml -i ansible/inventory/staging --vault-password-file .vault_pass -e "app_version=$SHORT_SHA"
+
+      - name: "Stage 2: Health Check Staging (3x retry, 30s interval)"
+        run: |
+          for attempt in 1 2 3; do
+            echo "Attempt $attempt/3 checking http://localhost:8081/health ..."
+            HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8081/health || echo "000")
+            echo "HTTP status: $HTTP_CODE"
+            if [ "$HTTP_CODE" -eq 200 ]; then
+              echo "Staging health check PASSED!"
+              curl -s http://localhost:8081/health
+              echo ""
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Retrying in 30 seconds..."
+              sleep 30
+            fi
+          done
+          echo "::error::Staging health check FAILED after 3 attempts!"
+          exit 1
+
+      - name: "Notify Slack (Staging Success)"
+        if: success()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          if [ -n "$SLACK_WEBHOOK_URL" ]; then
+            SHORT_SHA="${GITHUB_SHA::7}"
+            curl -s -X POST -H 'Content-type: application/json' \
+              --data "{\"text\":\"🟢 *CD STAGING BERHASIL* | Repo: \`${{ github.repository }}\` | Branch: \`${{ github.ref_name }}\` | Version: \`$SHORT_SHA\` | <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Lihat Log>\"}" \
+              "$SLACK_WEBHOOK_URL"
+          fi
+
+      - name: "Notify Slack (Staging Failure)"
+        if: failure()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          if [ -n "$SLACK_WEBHOOK_URL" ]; then
+            SHORT_SHA="${GITHUB_SHA::7}"
+            curl -s -X POST -H 'Content-type: application/json' \
+              --data "{\"text\":\"❌ *CD STAGING GAGAL* | Repo: \`${{ github.repository }}\` | Branch: \`${{ github.ref_name }}\` | Version: \`$SHORT_SHA\` | <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Lihat Log>\"}" \
+              "$SLACK_WEBHOOK_URL"
+          fi
+
+  # Stage 3: Production Gate (Manual Approval) + Deploy Production + Health Check
+  deploy-production:
+    name: "Stage 3: Deploy Production (Gated)"
+    needs: deploy-staging
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: self-hosted
+    environment: production
+    outputs:
+      prev_version: ${{ steps.save_prev.outputs.prev_version }}
+
+    steps:
+      - name: "Checkout"
+        uses: actions/checkout@v4
+
+      - name: "Save Previous Production Version"
+        id: save_prev
+        run: |
+          if [ -f "$HOME/.nutech-deploy/production/current_version" ]; then
+            PREV=$(cat "$HOME/.nutech-deploy/production/current_version")
+          else
+            PREV="1.0.0"
+          fi
+          echo "prev_version=$PREV" >> "$GITHUB_OUTPUT"
+          echo "Previous production version: $PREV"
+
+      - name: "Provision & Deploy Production via Ansible"
+        env:
+          VAULT_PASS: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          printf '%s\n' "$VAULT_PASS" > .vault_pass
+          chmod 600 .vault_pass
+          trap "rm -f .vault_pass" EXIT
+          ansible-playbook ansible/provision.yml -i ansible/inventory/production --vault-password-file .vault_pass
+          ansible-playbook ansible/deploy.yml -i ansible/inventory/production --vault-password-file .vault_pass -e "app_version=$SHORT_SHA"
+
+      - name: "Health Check Production (3x retry, 30s interval)"
+        run: |
+          if [ "${{ inputs.simulate_prod_failure }}" = "true" ]; then
+            echo "::error::Simulated production health check failure triggered for Auto-Rollback test!"
+            exit 1
+          fi
+          for attempt in 1 2 3; do
+            echo "Attempt $attempt/3 checking http://localhost:8080/health ..."
+            HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/health || echo "000")
+            echo "Production HTTP status: $HTTP_CODE"
+            if [ "$HTTP_CODE" -eq 200 ]; then
+              echo "Production health check PASSED!"
+              curl -s http://localhost:8080/health
+              echo ""
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Retrying in 30 seconds..."
+              sleep 30
+            fi
+          done
+          echo "::error::Production health check FAILED after 3 attempts!"
+          exit 1
+
+      - name: "Notify Slack (Production Success)"
+        if: success()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          if [ -n "$SLACK_WEBHOOK_URL" ]; then
+            SHORT_SHA="${GITHUB_SHA::7}"
+            curl -s -X POST -H 'Content-type: application/json' \
+              --data "{\"text\":\"🚀 *PRODUCTION DEPLOY BERHASIL* | Repo: \`${{ github.repository }}\` | Version: \`$SHORT_SHA\` | <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Lihat Log>\"}" \
+              "$SLACK_WEBHOOK_URL"
+          fi
+
+  # Stage 4: Automatic Rollback jika Deploy / Health Check Production gagal
+  rollback-production:
+    name: "Stage 4: Auto-Rollback Production"
+    needs: deploy-production
+    if: failure() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    runs-on: self-hosted
+
+    steps:
+      - name: "Checkout"
+        uses: actions/checkout@v4
+
+      - name: "Rollback Production to Previous Version"
+        env:
+          VAULT_PASS: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
+          PREV_VERSION: ${{ needs.deploy-production.outputs.prev_version }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          TARGET_VERSION="${PREV_VERSION:-1.0.0}"
+          echo "Rolling back production to version: $TARGET_VERSION"
+          printf '%s\n' "$VAULT_PASS" > .vault_pass
+          chmod 600 .vault_pass
+          trap "rm -f .vault_pass" EXIT
+          ansible-playbook ansible/deploy.yml -i ansible/inventory/production --vault-password-file .vault_pass -e "app_version=$TARGET_VERSION"
+
+      - name: "Verify Production Health After Rollback"
+        run: |
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/health || echo "000")
+          echo "Post-rollback HTTP status: $HTTP_CODE"
+          curl -s http://localhost:8080/health || true
+          echo ""
+          if [ "$HTTP_CODE" -ne 200 ]; then
+            echo "::error::Production is still unhealthy after rollback!"
+            exit 1
+          fi
+
+      - name: "Notify Slack (Auto-Rollback Executed)"
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          PREV_VERSION: ${{ needs.deploy-production.outputs.prev_version }}
+        run: |
+          if [ -n "$SLACK_WEBHOOK_URL" ]; then
+            TARGET_VERSION="${PREV_VERSION:-1.0.0}"
+            curl -s -X POST -H 'Content-type: application/json' \
+              --data "{\"text\":\"⚠️ *AUTO-ROLLBACK EXECUTED* | Production dikembalikan ke versi \`$TARGET_VERSION\`! | <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Lihat Log>\"}" \
+              "$SLACK_WEBHOOK_URL"
+          fi
