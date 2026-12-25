@@ -31,6 +31,7 @@ htmlcov/
 .vault_pass
 *.vault_pass
 .deploy/
+monitoring/alertmanager/alertmanager.yml
 *.pem
 *.key
 secrets/
