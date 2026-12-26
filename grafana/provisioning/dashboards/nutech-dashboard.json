@@ -1,0 +1,99 @@
+{
+  "id": null,
+  "uid": "nutech-devsecops-main",
+  "title": "NuTech Digital - DevSecOps Overview",
+  "tags": ["devsecops", "nutech"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "refresh": "10s",
+  "time": { "from": "now-30m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "1. Service Uptime / Availability",
+      "type": "stat",
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "up", "legendFormat": "{{job}} ({{instance}})", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+          ]
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "2. CPU Usage per Container (%)",
+      "type": "timeseries",
+      "gridPos": { "h": 7, "w": 9, "x": 6, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum(rate(container_cpu_usage_seconds_total{name!=\"\"}[1m])) by (name) * 100", "legendFormat": "{{name}}", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "title": "3. Memory Usage per Container (Bytes)",
+      "type": "timeseries",
+      "gridPos": { "h": 7, "w": 9, "x": 15, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum(container_memory_working_set_bytes{name!=\"\"}) by (name)", "legendFormat": "{{name}}", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "bytes" } }
+    },
+    {
+      "id": 4,
+      "title": "4. Disk I/O Throughput (B/s)",
+      "type": "timeseries",
+      "gridPos": { "h": 7, "w": 6, "x": 0, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "sum(rate(node_disk_read_bytes_total[1m]))", "legendFormat": "Read", "refId": "A" },
+        { "expr": "sum(rate(node_disk_written_bytes_total[1m]))", "legendFormat": "Write", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "Bps" } }
+    },
+    {
+      "id": 5,
+      "title": "5. HTTP Request Rate (req/s)",
+      "type": "timeseries",
+      "gridPos": { "h": 7, "w": 9, "x": 6, "y": 7 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum(rate(http_requests_total[1m])) by (instance)", "legendFormat": "{{instance}}", "refId": "A" }]
+    },
+    {
+      "id": 6,
+      "title": "6. HTTP Error Rate (4xx & 5xx req/s)",
+      "type": "timeseries",
+      "gridPos": { "h": 7, "w": 9, "x": 15, "y": 7 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "sum(rate(http_requests_total{status=~\"4..\"}[1m])) or vector(0)", "legendFormat": "4xx", "refId": "A" },
+        { "expr": "sum(rate(http_requests_total{status=~\"5..\"}[1m])) or vector(0)", "legendFormat": "5xx", "refId": "B" }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "7. Response Time p50 / p95 / p99 (s)",
+      "type": "timeseries",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 14 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))", "legendFormat": "p50", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))", "legendFormat": "p95", "refId": "B" },
+        { "expr": "histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))", "legendFormat": "p99", "refId": "C" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 8,
+      "title": "8. Active Connections (App & Nginx)",
+      "type": "timeseries",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 14 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "http_active_connections", "legendFormat": "FastAPI in-flight ({{instance}})", "refId": "A" },
+        { "expr": "nginx_connections_active", "legendFormat": "Nginx active", "refId": "B" }
+      ]
+    }
+  ]
+}
