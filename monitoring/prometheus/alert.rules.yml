@@ -31,9 +31,9 @@ groups:
           summary: "Memory usage tinggi di {{ $labels.instance }}"
           description: "Penggunaan RAM > 85% (saat ini: {{ printf \"%.1f\" $value }}%)."
 
-      # 4. DiskSpaceCritical (sisa disk < 15%)
+      # 4. DiskSpaceCritical (sisa disk < 15%, abaikan partisi virtual/read-only WSL2)
       - alert: DiskSpaceCritical
-        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"}) * 100 < 15
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|fuse\\.snapfuse"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|fuse\\.snapfuse"}) * 100 < 15
         for: 1m
         labels:
           severity: critical
