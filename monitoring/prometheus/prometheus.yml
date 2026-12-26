@@ -1,8 +1,33 @@
 global:
   scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alert.rules.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
 
 scrape_configs:
+  # 1. Endpoint /metrics aplikasi FastAPI (production & staging terpisah)
   - job_name: "fastapi-app"
     metrics_path: /metrics
     static_configs:
-      - targets: ["app:8000"]
+      - targets: ["nutech-production-app:8000", "nutech-staging-app:8000"]
+
+  # 2. Metrik sistem host (CPU, Memory, Disk)
+  - job_name: "node-exporter"
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+  # 3. Metrik container (CPU, Memory, Disk I/O)
+  - job_name: "cadvisor"
+    static_configs:
+      - targets: ["cadvisor:8080"]
+
+  # 4. Metrik Nginx (active connections & request count)
+  - job_name: "nginx"
+    static_configs:
+      - targets: ["nginx-exporter:9113"]

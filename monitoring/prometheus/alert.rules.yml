@@ -1,0 +1,57 @@
+groups:
+  - name: nutech-alerts
+    rules:
+      # 1. ServiceDown (instance down > 1 menit)
+      - alert: ServiceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Service {{ $labels.job }} ({{ $labels.instance }}) DOWN"
+          description: "Instance {{ $labels.instance }} tidak merespons lebih dari 1 menit."
+
+      # 2. HighCPUUsage (CPU > 80% selama 5 menit)
+      - alert: HighCPUUsage
+        expr: 100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "CPU usage tinggi di {{ $labels.instance }}"
+          description: "Penggunaan CPU > 80% selama lebih dari 5 menit (saat ini: {{ printf \"%.1f\" $value }}%)."
+
+      # 3. HighMemoryUsage (memory > 85%)
+      - alert: HighMemoryUsage
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 85
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Memory usage tinggi di {{ $labels.instance }}"
+          description: "Penggunaan RAM > 85% (saat ini: {{ printf \"%.1f\" $value }}%)."
+
+      # 4. DiskSpaceCritical (sisa disk < 15%, abaikan partisi virtual/read-only WSL2)
+      - alert: DiskSpaceCritical
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|fuse\\.snapfuse"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|fuse\\.snapfuse"}) * 100 < 15
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Disk space kritis di {{ $labels.instance }} ({{ $labels.mountpoint }})"
+          description: "Sisa ruang disk < 15% (tersisa: {{ printf \"%.1f\" $value }}%)."
+
+      # 5. HighHTTPErrorRate (error 5xx > 5% selama 2 menit)
+      - alert: HighHTTPErrorRate
+        expr: |
+          (
+            sum(rate(http_requests_total{status=~"5.."}[2m]))
+            /
+            clamp_min(sum(rate(http_requests_total[2m])), 0.001)
+          ) * 100 > 5
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "HTTP 5xx error rate tinggi pada FastAPI"
+          description: "Rasio HTTP 5xx > 5% selama 2 menit (saat ini: {{ printf \"%.1f\" $value }}%)."
